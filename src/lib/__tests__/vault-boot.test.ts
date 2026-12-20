@@ -11,12 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   events: [] as string[],
-  postgres: vi.fn(),
-  drizzle: vi.fn(),
+  createDb: vi.fn(),
   select: vi.fn(),
 }));
-vi.mock('postgres', () => ({ default: mocks.postgres }));
-vi.mock('drizzle-orm/postgres-js', () => ({ drizzle: mocks.drizzle }));
+vi.mock('@ima-jin/db/server', () => ({ createDb: mocks.createDb }));
 
 // Shape-only, password-free fixtures. No real database is contacted.
 const FAKE_DATABASE = 'postgres://database.invalid/TEST_ONLY_NOT_A_DATABASE';
@@ -71,13 +69,10 @@ beforeEach(async () => {
   }
   const secrets = await import('../self-secrets');
   secrets.clearSelfSecrets();
-  mocks.postgres.mockImplementation((url: string) => {
-    mocks.events.push('initialize:postgres');
-    expect(secrets.getServerConfig().databaseUrl).toBe(url);
-    return { TEST_ONLY_CLIENT: true };
-  });
-  mocks.drizzle.mockImplementation(() => {
-    mocks.events.push('initialize:drizzle');
+  mocks.createDb.mockImplementation((_schema, options) => {
+    mocks.events.push('initialize:shared-db');
+    expect(secrets.getServerConfig().databaseUrl).toBe(options.url);
+    expect(options.allocation).toBe(1);
     return { select: mocks.select, query: { TEST_ONLY_QUERY: true } };
   });
   vi.doMock('../../server', async (original) => {
@@ -125,20 +120,20 @@ describe('real createVaultBoot application boundary', () => {
     const { db } = await import('../../db');
     const { getServerConfig } = await import('../self-secrets');
     expect(() => db.select).toThrow(/Required app credentials unavailable/);
-    expect(mocks.postgres).not.toHaveBeenCalled();
+    expect(mocks.createDb).not.toHaveBeenCalled();
     const { register } = await import('../../../instrumentation');
     const boot = register();
     await vi.waitFor(() => expect(mocks.events).toContain('fetch:SESSION_SECRET'));
     expect(mocks.events).toEqual(['fetch:identity', 'fetch:DATABASE_URL', 'fetch:SESSION_SECRET']);
     expect(() => getServerConfig()).toThrow(/Required app credentials unavailable/);
-    expect(mocks.postgres).not.toHaveBeenCalled();
+    expect(mocks.createDb).not.toHaveBeenCalled();
     release();
     await boot;
     expect(mocks.events).toEqual([
       'fetch:identity', 'fetch:DATABASE_URL', 'fetch:SESSION_SECRET',
-      'import:server', 'import:db-client', 'initialize:postgres', 'initialize:drizzle',
+      'import:server', 'import:db-client', 'initialize:shared-db',
     ]);
-    expect(mocks.postgres).toHaveBeenCalledWith(FAKE_DATABASE, { max: 1 });
+    expect(mocks.createDb).toHaveBeenCalledWith(expect.any(Object), { url: FAKE_DATABASE, allocation: 1 });
     expect(Object.isFrozen(getServerConfig())).toBe(true);
     db.select();
     expect(mocks.select).toHaveBeenCalledOnce();
@@ -171,7 +166,7 @@ describe('real createVaultBoot application boundary', () => {
     expect(failure.message).toMatch(/^Required app credentials unavailable:/);
     expect(failure.cause).toBeUndefined();
     expect(mocks.events).not.toContain('import:server');
-    expect(mocks.postgres).not.toHaveBeenCalled();
+    expect(mocks.createDb).not.toHaveBeenCalled();
     if (name === 'DATABASE_URL') expect(mocks.events).not.toContain('fetch:SESSION_SECRET');
     const { db } = await import('../../db');
     expect(() => db.select).toThrow(/Required app credentials unavailable/);
@@ -193,7 +188,7 @@ describe('real createVaultBoot application boundary', () => {
     const { register } = await import('../../../instrumentation');
     await expect(register()).rejects.toThrow(/Required app credentials unavailable/);
     expect(mocks.events).not.toContain('import:server');
-    expect(mocks.postgres).not.toHaveBeenCalled();
+    expect(mocks.createDb).not.toHaveBeenCalled();
   });
 
   it.each(['refused', 'tampered'])('fails closed with no provider values on a %s fetch', async (mode) => {
@@ -204,12 +199,12 @@ describe('real createVaultBoot application boundary', () => {
     expect(failure).toMatchObject({ message: expect.stringMatching(/^Required app credentials unavailable:/) });
     expect(String(failure)).not.toContain(FAKE_PROVIDER_ERROR);
     expect(mocks.events).not.toContain('import:server');
-    expect(mocks.postgres).not.toHaveBeenCalled();
+    expect(mocks.createDb).not.toHaveBeenCalled();
     expect(console.error).not.toHaveBeenCalled();
   });
 
   it('clears config and refuses stale DB access after server initialization fails', async () => {
-    mocks.drizzle.mockImplementationOnce(() => { throw new Error(FAKE_PROVIDER_ERROR); });
+    mocks.createDb.mockImplementationOnce(() => { throw new Error(FAKE_PROVIDER_ERROR); });
     const { register } = await import('../../../instrumentation');
     await expect(register()).rejects.toThrow(/Required app credentials unavailable/);
     const { getServerConfig } = await import('../self-secrets');
