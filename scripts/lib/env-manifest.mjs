@@ -46,6 +46,8 @@ const same = (name, status, phase, summary, value, flags) => entry(name, status,
 const unset = (name, status, phase, summary, flags) => same(name, status, phase, summary, '(unset)', flags);
 
 export const ENV_VARS = [
+  same('DB_POOL_MAX', 'optional', 'runtime',
+    'Published shared DB policy: DB_POOL_MAX defaults to 1; this app rejects any allocation other than 1 before opening a runtime client.', '1'),
   same('DATABASE_URL', 'forbidden', 'runtime',
     'App boot and deployment migrations use the operator-supplied vault credential only. Never read from env.',
     '(never set)', { secret: true }),

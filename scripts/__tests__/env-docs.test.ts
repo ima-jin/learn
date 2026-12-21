@@ -51,7 +51,7 @@ describe('env contract coverage', () => {
       expect(read(file), file).not.toMatch(/^\s*(SESSION_SECRET|WEBHOOK_SECRET)=/m);
     }
     const dependencies = JSON.parse(read('package.json')).dependencies;
-    expect(dependencies['@ima-jin/auth']).toBe('0.8.18');
+    expect(dependencies['@ima-jin/auth']).toBe('^0.9.6');
     expect(dependencies['@ima-jin/auth-client']).toBe('0.8.24');
   });
 
